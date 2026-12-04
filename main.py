@@ -6,7 +6,7 @@ three-signal empty-week detector and a strict filler path):
 * Every growth feature is computed over live days only (daily_visits > 0).
   Pre-release zeros are not data; a log-linear slope over the 14 calendar
   days is dominated by fake young-game jumps and is never used.
-* Gate (hard filter): 0.08 <= slope_live <= 0.31, R2 > 0.6, fav_rate > 0.05,
+* Gate (hard filter): 0.10 <= slope_live <= 0.31, R2 > 0.6, fav_rate > 0.05,
   age < 60 days, residual SD < 0.5, at least 3 live days. The 0.31 cap
   (not 0.30) is set by the brief's own example: ex1's g114 has slope
   0.3094 and is the expected answer, so a 0.30 cap would fail the smoke
@@ -20,9 +20,11 @@ three-signal empty-week detector and a strict filler path):
   games < -0.012 AND gate count < 5 AND fraction with slope > 0.08 < 0.15
   (needs at least 20 eligible games to fire, so tiny snapshots like ex1
   are never emptied by it).
-* Filler path (strict, only when the detector says a breakout week):
-  very-young games, flat-but-loved games, near-gate games -- capped so a
-  short list stays short on quiet weeks.
+* Filler path (DISABLED by default since v1.1: fillers_enabled=false --
+  in-sample it cost score, only 1 of 6 filler picks broke out; the code
+  stays as a strict, capped path when re-enabled): very-young games,
+  flat-but-loved games, near-gate games -- capped so a short list stays
+  short on quiet weeks.
 
 Python 3.13, stdlib only. Reads /input/<id>.in, writes /output/<id>.out
 (the grader runs `python3 -P -s main.py` with no arguments, so the case
@@ -45,7 +47,7 @@ INPUT_DIR = os.environ.get("MAKEFUN_INPUT_DIR", "/input")
 OUTPUT_DIR = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
 
 DEFAULT_WEIGHTS = {
-    "gate_slope_lo": 0.08,
+    "gate_slope_lo": 0.10,
     "gate_slope_hi": 0.31,
     "gate_r2": 0.6,
     "gate_fav": 0.05,
@@ -81,6 +83,7 @@ DEFAULT_WEIGHTS = {
     "veto_spike_ratio": 10,
     "veto_spike_decay": 0.5,
     "veto_max_need": 50,
+    "fillers_enabled": False,
 }
 
 
@@ -318,7 +321,7 @@ def predict(features, w):
             return []
 
     ranked = [f["id"] for _, f in ranked_gate[:MAX_PICKS]]
-    if len(ranked) < MAX_PICKS:
+    if w.get("fillers_enabled", False) and len(ranked) < MAX_PICKS:
         gate_n = len(gate)
         # Quiet-suspected weeks (tiny gate) stay short: a long list of
         # wrong picks dilutes a correct top pick below the bar.
