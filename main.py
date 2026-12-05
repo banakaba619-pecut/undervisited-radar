@@ -14,8 +14,10 @@ three-signal empty-week detector and a strict filler path):
 * Composite score inside the gate:
       4 * min(max(slope, 0), 0.25) + 1.5 * max(0, R2 - 0.5)
       + 0.16 * ln(1 + m_live) + 0.7 * [fav > 0.06] + 0.5 * [sess >= 15]
+      + 0.3 * min(m3_over_m7, 2) / 2
       - 1.0 * [age >= 60] - 1.0 * [resid > 0.5]
-  Sorted desc by score, tie-break slope desc, then id asc.
+  Sorted desc by score, tie-break slope desc, then id asc. Below rank 3,
+  games with need > 20 are vetoed (the top 3 are kept whatever their need).
 * Empty-week detector: write [] only when median slope over all eligible
   games < -0.012 AND gate count < 5 AND fraction with slope > 0.08 < 0.15
   (needs at least 20 eligible games to fire, so tiny snapshots like ex1
@@ -63,6 +65,7 @@ DEFAULT_WEIGHTS = {
     "fav_bonus_above": 0.06,
     "w_sess_bonus": 0.5,
     "sess_bonus_at": 15,
+    "m3_bonus": 0.3,
     "pen_age": 1.0,
     "pen_resid": 1.0,
     "empty_median_slope": -0.012,
@@ -83,6 +86,7 @@ DEFAULT_WEIGHTS = {
     "veto_spike_ratio": 10,
     "veto_spike_decay": 0.5,
     "veto_max_need": 50,
+    "need_veto_top3": 20,
     "fillers_enabled": False,
 }
 
@@ -169,6 +173,11 @@ def game_features(game):
         age = 1
     need = (TARGET_VISITS - visits) / 30.0 / max(1.0, m_live)
 
+    # Momentum: mean of the last 7 / 3 live days (all live days when fewer).
+    m7 = sum(live[-7:]) / max(1, len(live[-7:]))
+    m3 = sum(live[-3:]) / max(1, len(live[-3:]))
+    m3_over_m7 = m3 / max(1.0, m7)
+
     w2w1 = None
     if n >= 6:
         first_half = sum(live[: n // 2]) / (n // 2)
@@ -196,6 +205,9 @@ def game_features(game):
         "age": age,
         "need": need,
         "nl": n,
+        "m7": m7,
+        "m3": m3,
+        "m3_over_m7": m3_over_m7,
         "w2w1": w2w1,
         "spike_ratio": spike_ratio,
         "spike_decay": spike_decay,
@@ -211,6 +223,7 @@ def composite_score(f, w):
         score += w["w_fav_bonus"]
     if f["sess"] >= w["sess_bonus_at"]:
         score += w["w_sess_bonus"]
+    score += w["m3_bonus"] * min(f.get("m3_over_m7", 0.0), 2.0) / 2.0
     if f["age"] >= w["gate_age_max"]:
         score -= w["pen_age"]
     if f["resid"] > w["gate_resid_max"]:
@@ -307,6 +320,12 @@ def predict(features, w):
     ranked_gate = sorted(
         ((composite_score(f, w), f) for f in gate), key=rank_key
     )
+
+    # Need veto (v2): below rank 3, drop games whose need exceeds the
+    # threshold; the top 3 by score are kept whatever their need is.
+    ranked_gate = ranked_gate[:3] + [
+        (s, f) for s, f in ranked_gate[3:] if f["need"] <= w["need_veto_top3"]
+    ]
 
     # Empty-week detector: all three signals must agree, and only on a
     # snapshot big enough for the aggregates to mean anything.
